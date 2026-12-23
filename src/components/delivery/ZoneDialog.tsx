@@ -37,7 +37,7 @@ export default function ZoneDialog({ zone, open, onOpenChange, onSaved }: ZoneDi
   const save = async () => {
     const feeNum = Number.parseFloat(fee);
     if (!name.trim()) return setProblem('Name the zone.');
-    if (!shape || shape.length < 3) return setProblem('Search for a place and shape the zone on the map.');
+    if (!shape || shape.length < 3) return setProblem('Search for a place or enter coordinates to set the zone.');
     if (!Number.isFinite(feeNum) || feeNum < 0) return setProblem('Enter a delivery fee (0 for free delivery).');
     const payNum = riderPay.trim() === '' ? null : Number.parseFloat(riderPay);
     if (payNum !== null && (!Number.isFinite(payNum) || payNum < 0)) return setProblem('Enter what riders earn here, or leave it empty for the default.');

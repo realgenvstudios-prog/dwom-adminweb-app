@@ -3,6 +3,7 @@ import { GoogleMap, Polygon, useJsApiLoader } from '@react-google-maps/api';
 import { Circle as CircleIcon, MousePointerClick } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
+import CoordinateEntry from './CoordinateEntry';
 import PlaceSearch from './PlaceSearch';
 import { areaKm2, centroid, circlePolygon, formatArea, type LatLng } from './zone-shape';
 
@@ -145,7 +146,7 @@ export default function ZoneShapeEditor({ initialShape, onChange }: ZoneShapeEdi
             </GoogleMap>
             {!seed && (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/60 text-sm text-muted-foreground backdrop-blur-[1px]">
-                Search for a place above to start the zone.
+                Search for a place above, or enter coordinates below, to start the zone.
               </div>
             )}
           </div>
@@ -163,6 +164,14 @@ export default function ZoneShapeEditor({ initialShape, onChange }: ZoneShapeEdi
           </div>
         </div>
       )}
+
+      <CoordinateEntry
+        current={current}
+        onApply={(pts) => {
+          setMapCenter(centroid(pts));
+          replaceShape(pts);
+        }}
+      />
 
       {seed && (
         <div className="flex flex-wrap items-center gap-2">
