@@ -1,17 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GoogleMap, Polygon, useJsApiLoader } from '@react-google-maps/api';
-import { Circle as CircleIcon, MousePointerClick } from 'lucide-react';
+import { CheckCircle2, Circle as CircleIcon, Info, Loader2, MousePointerClick, Shapes } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import CoordinateEntry from './CoordinateEntry';
-import PlaceSearch from './PlaceSearch';
+import deliveryService from '../../services/deliveryService';
+import PlaceSearch, { type PickedPlace } from './PlaceSearch';
 import { areaKm2, centroid, circlePolygon, formatArea, type LatLng } from './zone-shape';
 
 interface ZoneShapeEditorProps {
   /** Starting shape; later edits flow out through onChange only. */
   initialShape: LatLng[] | null;
   onChange: (shape: LatLng[]) => void;
+  /** Called with the picked place's name, e.g. to suggest the zone's name. */
+  onPlaceNamed?: (name: string) => void;
 }
+
+type Lookup =
+  | { status: 'looking'; name: string }
+  | { status: 'outline'; name: string; areaKm2: number }
+  | { status: 'circle'; name: string; unavailable: boolean };
 
 const ACCRA = { lat: 5.6037, lng: -0.187 };
 const CIRCLE_SIZES = [2, 5, 10];
@@ -22,7 +30,7 @@ const STYLE = { fillColor: '#16a34a', fillOpacity: 0.15, strokeColor: '#16a34a',
 // old circle passed every intermediate drag position back in as props and
 // re-centred the map on the shape — the map then panned under the cursor
 // mid-drag, so the shape ran away "way further" than the mouse moved.
-export default function ZoneShapeEditor({ initialShape, onChange }: ZoneShapeEditorProps) {
+export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }: ZoneShapeEditorProps) {
   const { isLoaded, loadError } = useJsApiLoader({
     googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '',
     id: 'dwom-admin-google-maps',
@@ -38,6 +46,10 @@ export default function ZoneShapeEditor({ initialShape, onChange }: ZoneShapeEdi
   const [polygon, setPolygon] = useState<google.maps.Polygon | null>(null);
   const mapRef = useRef<google.maps.Map | null>(null);
   const dragging = useRef(false);
+  const [lookup, setLookup] = useState<Lookup | null>(null);
+  // The last real outline found, so the admin can go back to it after trying a circle.
+  const [outline, setOutline] = useState<{ name: string; points: LatLng[] } | null>(null);
+  const pickToken = useRef(0);
 
   const commit = useCallback(() => {
     if (!polygon) return;
@@ -78,7 +90,37 @@ export default function ZoneShapeEditor({ initialShape, onChange }: ZoneShapeEdi
 
   const resetToCircle = (km: number) => {
     const center = current?.length ? centroid(current) : mapCenter;
+    setLookup(null);
     replaceShape(circlePolygon(center, km));
+  };
+
+  // Search: start from the place's real outline when one is on record,
+  // otherwise a 5 km circle around it.
+  const pickPlace = async (p: PickedPlace) => {
+    const token = ++pickToken.current;
+    const center = { lat: p.lat, lng: p.lng };
+    setMapCenter(center);
+    setLookup({ status: 'looking', name: p.name });
+    onPlaceNamed?.(p.name);
+    let found: { points: LatLng[]; areaKm2: number } | null = null;
+    let unavailable = false;
+    try {
+      const b = await deliveryService.placeBoundary(p.name, p.lat, p.lng);
+      if (b.found && b.points && b.points.length >= 3) found = { points: b.points, areaKm2: b.areaKm2 ?? areaKm2(b.points) };
+      else unavailable = !!b.unavailable;
+    } catch {
+      unavailable = true;
+    }
+    if (token !== pickToken.current) return; // a newer search took over
+    if (found) {
+      setOutline({ name: p.name, points: found.points });
+      setLookup({ status: 'outline', name: p.name, areaKm2: found.areaKm2 });
+      replaceShape(found.points);
+    } else {
+      setOutline(null);
+      setLookup({ status: 'circle', name: p.name, unavailable });
+      replaceShape(circlePolygon(center, 5));
+    }
   };
 
   return (
@@ -87,11 +129,33 @@ export default function ZoneShapeEditor({ initialShape, onChange }: ZoneShapeEdi
         <Label htmlFor="zone-center">{seed ? 'Move the zone to' : 'Where is this zone?'}</Label>
         <PlaceSearch
           id="zone-center"
-          onPick={(p) => {
-            setMapCenter({ lat: p.lat, lng: p.lng });
-            replaceShape(circlePolygon({ lat: p.lat, lng: p.lng }, 5));
-          }}
+          placeholder='Search an area, e.g. "Burma Camp", "East Legon"'
+          showPickedLabel={false}
+          onPick={(p) => void pickPlace(p)}
         />
+        {lookup?.status === 'looking' && (
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" />
+            Finding the outline of {lookup.name}…
+          </p>
+        )}
+        {lookup?.status === 'outline' && (
+          <div className="flex items-start gap-2 rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-emerald-900">
+            <CheckCircle2 className="mt-px size-3.5 shrink-0 text-emerald-600" />
+            <span>
+              Using the real outline of <span className="font-medium">{lookup.name}</span> ({formatArea(lookup.areaKm2)}). Drag the corners if you deliver to a smaller or bigger area.
+              <span className="mt-0.5 block text-emerald-900/60">Outline © OpenStreetMap contributors</span>
+            </span>
+          </div>
+        )}
+        {lookup?.status === 'circle' && (
+          <div className="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+            <Info className="mt-px size-3.5 shrink-0" />
+            <span>
+              {lookup.unavailable ? `Couldn’t load the outline of ${lookup.name} right now` : `No outline on record for ${lookup.name}`}, so it starts as a 5 km circle. Reshape it on the map, or enter coordinates below.
+            </span>
+          </div>
+        )}
       </div>
 
       {loadError && (
@@ -168,6 +232,7 @@ export default function ZoneShapeEditor({ initialShape, onChange }: ZoneShapeEdi
       <CoordinateEntry
         current={current}
         onApply={(pts) => {
+          setLookup(null);
           setMapCenter(centroid(pts));
           replaceShape(pts);
         }}
@@ -175,6 +240,20 @@ export default function ZoneShapeEditor({ initialShape, onChange }: ZoneShapeEdi
 
       {seed && (
         <div className="flex flex-wrap items-center gap-2">
+          {outline && lookup?.status !== 'outline' && (
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                setLookup({ status: 'outline', name: outline.name, areaKm2: areaKm2(outline.points) });
+                replaceShape(outline.points);
+              }}
+            >
+              <Shapes />
+              Use the {outline.name} outline
+            </Button>
+          )}
           <span className="text-xs text-muted-foreground">Start over as a circle:</span>
           {CIRCLE_SIZES.map((km) => (
             <Button key={km} type="button" variant="outline" size="xs" onClick={() => resetToCircle(km)}>

@@ -7,6 +7,8 @@ export interface PickedPlace {
   lat: number;
   lng: number;
   label: string;
+  /** The place's own name, e.g. "Burma Camp" (label is the full address). */
+  name: string;
 }
 
 interface Prediction {
@@ -72,7 +74,7 @@ export default function PlaceSearch({ id, placeholder = 'Start typing… e.g. "E
         const label = details.result.formatted_address || details.result.name || p.description;
         setPicked(label);
         setQuery(label);
-        onPick({ lat: details.result.lat, lng: details.result.lng, label });
+        onPick({ lat: details.result.lat, lng: details.result.lng, label, name: details.result.name || p.main_text });
       } else {
         setProblem('Found the place but not its coordinates. Try another result.');
       }

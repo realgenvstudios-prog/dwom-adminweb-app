@@ -113,7 +113,7 @@ export default function ZoneDialog({ zone, open, onOpenChange, onSaved }: ZoneDi
             <Label htmlFor="z-desc">Description</Label>
             <Input id="z-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional, e.g. neighbourhoods it covers" />
           </div>
-          <ZoneShapeEditor initialShape={initialShape} onChange={setShape} />
+          <ZoneShapeEditor initialShape={initialShape} onChange={setShape} onPlaceNamed={(n) => setName((cur) => (cur.trim() ? cur : n))} />
         </div>
         <DialogFooter className="items-center border-t p-4">
           {problem && <p className="mr-auto text-sm text-destructive">{problem}</p>}

@@ -121,6 +121,27 @@ const deliveryService = {
       throw error;
     }
   },
+
+  /**
+   * The real outline of a named area near a point (OpenStreetMap, via the
+   * backend). { found: false } when there is none on record.
+   */
+  async placeBoundary(
+    name: string,
+    lat: number,
+    lng: number,
+  ): Promise<{
+    found: boolean;
+    name?: string;
+    kind?: string;
+    points?: { lat: number; lng: number }[];
+    originalCorners?: number;
+    areaKm2?: number;
+    unavailable?: boolean;
+  }> {
+    const q = new URLSearchParams({ name, lat: String(lat), lng: String(lng) });
+    return adminApiClient.get(`/delivery/geocode/boundary?${q}`);
+  },
 };
 
 export default deliveryService;
