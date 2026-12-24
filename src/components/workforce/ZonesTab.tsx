@@ -25,6 +25,7 @@ import ZoneDialog from '../delivery/ZoneDialog';
 import { formatGhs } from '../orders/order-status';
 import { num } from '../riders/rider-meta';
 import { formatArea, zoneAreaKm2 } from '../delivery/zone-shape';
+import GoogleBorderMap from '../delivery/GoogleBorderMap';
 import { can } from '../../config/permissions';
 
 // Zone coverage is a rider-logistics concern, so zones live on Field
@@ -223,6 +224,11 @@ export default function ZonesTab() {
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </div>
+                  {z.googlePlaceId && (
+                    <div className="border-t">
+                      <GoogleBorderMap placeId={z.googlePlaceId} name={z.googlePlaceName || z.name} height={160} />
+                    </div>
+                  )}
                   <dl className="grid grid-cols-4 gap-2 border-t px-4 py-3 text-sm">
                     <div>
                       <dt className="text-xs text-muted-foreground">Fee</dt>
@@ -232,10 +238,17 @@ export default function ZonesTab() {
                       <dt className="text-xs text-muted-foreground">Rider pay</dt>
                       <dd className="font-semibold tabular-nums">{z.riderPay != null ? formatGhs(num(z.riderPay)) : <span className="font-normal text-muted-foreground">Default</span>}</dd>
                     </div>
-                    <div>
-                      <dt className="text-xs text-muted-foreground">{z.polygon && z.polygon.length >= 3 ? 'Area' : 'Area (circle)'}</dt>
-                      <dd className="font-semibold tabular-nums">{formatArea(zoneAreaKm2(z))}</dd>
-                    </div>
+                    {z.googlePlaceId ? (
+                      <div title={`Customers get this zone when Google Maps places them in ${z.googlePlaceName || z.name}`}>
+                        <dt className="text-xs text-muted-foreground">Border</dt>
+                        <dd className="truncate font-semibold">Google</dd>
+                      </div>
+                    ) : (
+                      <div>
+                        <dt className="text-xs text-muted-foreground">{z.polygon && z.polygon.length >= 3 ? 'Area' : 'Area (circle)'}</dt>
+                        <dd className="font-semibold tabular-nums">{formatArea(zoneAreaKm2(z))}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt className="text-xs text-muted-foreground">Riders</dt>
                       <dd className={cn('font-semibold tabular-nums', z.isActive && !z.Rider?.length && 'text-amber-600')}>{z.Rider?.length ?? 0}</dd>

@@ -10,7 +10,7 @@ import deliveryService, { type DeliveryZone } from '../../services/deliveryServi
 import ridersService from '../../services/ridersService';
 import { logger } from '../../utils/logger';
 import { num } from '../riders/rider-meta';
-import ZoneShapeEditor from './ZoneShapeEditor';
+import ZoneShapeEditor, { type GoogleArea } from './ZoneShapeEditor';
 import { centroid, circlePolygon, enclosingRadiusKm, type LatLng } from './zone-shape';
 
 interface ZoneDialogProps {
@@ -31,6 +31,9 @@ export default function ZoneDialog({ zone, open, onOpenChange, onSaved }: ZoneDi
     zone ? (zone.polygon && zone.polygon.length >= 3 ? zone.polygon : circlePolygon({ lat: zone.lat, lng: zone.lng }, zone.radius)) : null,
   );
   const [shape, setShape] = useState<LatLng[] | null>(initialShape);
+  const [googleArea, setGoogleArea] = useState<GoogleArea | null>(() =>
+    zone?.googlePlaceId ? { placeId: zone.googlePlaceId, name: zone.googlePlaceName || zone.name } : null,
+  );
   const [problem, setProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -45,6 +48,7 @@ export default function ZoneDialog({ zone, open, onOpenChange, onSaved }: ZoneDi
     // The API derives these from the corners too; sent because create requires them.
     const { lat, lng } = centroid(shape);
     const geometry = { lat, lng, radius: Math.round(enclosingRadiusKm(shape) * 100) / 100, polygon: shape };
+    const border = googleArea ? { googlePlaceId: googleArea.placeId, googlePlaceName: googleArea.name } : null;
     try {
       setSaving(true);
       if (zone) {
@@ -52,6 +56,8 @@ export default function ZoneDialog({ zone, open, onOpenChange, onSaved }: ZoneDi
           name: name.trim(),
           description: description.trim(),
           ...geometry,
+          googlePlaceId: border?.googlePlaceId ?? null,
+          googlePlaceName: border?.googlePlaceName ?? null,
           deliveryFee: feeNum,
           riderPay: payNum,
         });
@@ -61,6 +67,7 @@ export default function ZoneDialog({ zone, open, onOpenChange, onSaved }: ZoneDi
           name: name.trim(),
           description: description.trim() || undefined,
           ...geometry,
+          ...(border ?? {}),
           deliveryFee: feeNum,
         });
         if (payNum !== null) await deliveryService.updateZone(created.id, { riderPay: payNum });
@@ -113,7 +120,13 @@ export default function ZoneDialog({ zone, open, onOpenChange, onSaved }: ZoneDi
             <Label htmlFor="z-desc">Description</Label>
             <Input id="z-desc" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Optional, e.g. neighbourhoods it covers" />
           </div>
-          <ZoneShapeEditor initialShape={initialShape} onChange={setShape} onPlaceNamed={(n) => setName((cur) => (cur.trim() ? cur : n))} />
+          <ZoneShapeEditor
+            initialShape={initialShape}
+            onChange={setShape}
+            onPlaceNamed={(n) => setName((cur) => (cur.trim() ? cur : n))}
+            googleArea={googleArea}
+            onGoogleAreaChange={setGoogleArea}
+          />
         </div>
         <DialogFooter className="items-center border-t p-4">
           {problem && <p className="mr-auto text-sm text-destructive">{problem}</p>}

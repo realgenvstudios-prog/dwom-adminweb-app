@@ -10,6 +10,9 @@ export interface DeliveryZone {
   radius: number; // in km (derived from the corners when polygon is set)
   /** Free-form boundary; when present it defines the zone instead of the circle. */
   polygon?: { lat: number; lng: number }[] | null;
+  /** When set, Google's own border for this place decides who is in the zone; polygon is then a preview. */
+  googlePlaceId?: string | null;
+  googlePlaceName?: string | null;
   deliveryFee: number;
   /** What a rider earns per delivery here; the default rider pay when empty. */
   riderPay?: number | string | null;
@@ -120,6 +123,21 @@ const deliveryService = {
       logger.error('❌ [DeliveryService] Place details failed:', error);
       throw error;
     }
+  },
+
+  /**
+   * Whether a picked Google place has a border Google matches locations to,
+   * so a zone can follow it exactly.
+   */
+  async googleArea(placeId: string): Promise<{
+    found?: false;
+    placeId?: string;
+    name?: string;
+    type?: string;
+    confirmed?: boolean;
+    bounds?: { north: number; south: number; east: number; west: number } | null;
+  }> {
+    return adminApiClient.get(`/delivery/geocode/area?placeId=${encodeURIComponent(placeId)}`);
   },
 
   /**

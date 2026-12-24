@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GoogleMap, Polygon, useJsApiLoader } from '@react-google-maps/api';
-import { CheckCircle2, Circle as CircleIcon, Info, Loader2, MousePointerClick, Shapes } from 'lucide-react';
+import { CheckCircle2, Circle as CircleIcon, Info, Loader2, MapPinned, MousePointerClick, Shapes, Undo2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import CoordinateEntry from './CoordinateEntry';
+import GoogleBorderMap, { type Bounds } from './GoogleBorderMap';
 import deliveryService from '../../services/deliveryService';
 import PlaceSearch, { type PickedPlace } from './PlaceSearch';
 import { areaKm2, centroid, circlePolygon, formatArea, type LatLng } from './zone-shape';
@@ -14,6 +15,16 @@ interface ZoneShapeEditorProps {
   onChange: (shape: LatLng[]) => void;
   /** Called with the picked place's name, e.g. to suggest the zone's name. */
   onPlaceNamed?: (name: string) => void;
+  /** The Google place whose border defines the zone, or null for the drawn shape. */
+  googleArea: GoogleArea | null;
+  onGoogleAreaChange: (area: GoogleArea | null) => void;
+}
+
+export interface GoogleArea {
+  placeId: string;
+  name: string;
+  /** Google's box around the border, when known, to frame the map on it. */
+  bounds?: Bounds | null;
 }
 
 type Lookup =
@@ -30,7 +41,7 @@ const STYLE = { fillColor: '#16a34a', fillOpacity: 0.15, strokeColor: '#16a34a',
 // old circle passed every intermediate drag position back in as props and
 // re-centred the map on the shape — the map then panned under the cursor
 // mid-drag, so the shape ran away "way further" than the mouse moved.
-export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }: ZoneShapeEditorProps) {
+export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed, googleArea, onGoogleAreaChange }: ZoneShapeEditorProps) {
   const { isLoaded, loadError } = useJsApiLoader({
     googleMapsApiKey: import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '',
     id: 'dwom-admin-google-maps',
@@ -50,6 +61,8 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
   // The last real outline found, so the admin can go back to it after trying a circle.
   const [outline, setOutline] = useState<{ name: string; points: LatLng[]; estimated?: boolean; neighbours?: string[] } | null>(null);
   const pickToken = useRef(0);
+  // Google's border the admin moved away from, to offer it back.
+  const [leftGoogle, setLeftGoogle] = useState<GoogleArea | null>(null);
 
   const commit = useCallback(() => {
     if (!polygon) return;
@@ -94,24 +107,32 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
     replaceShape(circlePolygon(center, km));
   };
 
-  // Search: start from the place's real outline when one is on record,
-  // otherwise a 5 km circle around it.
+  // Search: follow Google's own border when the place has one. The outline
+  // (real, else estimated, else a 5 km circle) is kept as the drawn shape:
+  // the fallback if Google can't be reached, and the start for drawing.
   const pickPlace = async (p: PickedPlace) => {
     const token = ++pickToken.current;
     const center = { lat: p.lat, lng: p.lng };
     setMapCenter(center);
     setLookup({ status: 'looking', name: p.name });
+    setLeftGoogle(null);
     onPlaceNamed?.(p.name);
     let found: { points: LatLng[]; areaKm2: number; estimated?: boolean; neighbours?: string[] } | null = null;
     let unavailable = false;
-    try {
-      const b = await deliveryService.placeBoundary(p.name, p.lat, p.lng);
+    const [boundary, area] = await Promise.allSettled([
+      deliveryService.placeBoundary(p.name, p.lat, p.lng),
+      p.placeId ? deliveryService.googleArea(p.placeId) : Promise.reject(new Error('no place id')),
+    ]);
+    if (boundary.status === 'fulfilled') {
+      const b = boundary.value;
       if (b.found && b.points && b.points.length >= 3) found = { points: b.points, areaKm2: b.areaKm2 ?? areaKm2(b.points), estimated: b.estimated, neighbours: b.neighbours };
       else unavailable = !!b.unavailable;
-    } catch {
+    } else {
       unavailable = true;
     }
     if (token !== pickToken.current) return; // a newer search took over
+    const g = area.status === 'fulfilled' ? area.value : null;
+    onGoogleAreaChange(g && g.confirmed && g.placeId ? { placeId: g.placeId, name: g.name || p.name, bounds: g.bounds ?? null } : null);
     if (found) {
       setOutline({ name: p.name, points: found.points, estimated: found.estimated, neighbours: found.neighbours });
       setLookup({ status: 'outline', name: p.name, areaKm2: found.areaKm2, estimated: found.estimated, neighbours: found.neighbours });
@@ -133,13 +154,39 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
           showPickedLabel={false}
           onPick={(p) => void pickPlace(p)}
         />
+        {googleArea && lookup?.status !== 'looking' && (
+          <div className="flex items-start gap-2 rounded-md border border-sky-500/30 bg-sky-500/10 px-3 py-2.5 text-xs text-sky-950">
+            <MapPinned className="mt-px size-4 shrink-0 text-sky-600" />
+            <span className="grid gap-1">
+              <span className="text-sm font-medium">Follows Google’s border for {googleArea.name}</span>
+              <span>Customers inside the dotted line below get this zone, exactly as Google Maps draws it. Nothing to draw or adjust.</span>
+            </span>
+          </div>
+        )}
+        {!googleArea && leftGoogle && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
+            <span>This zone uses a shape you draw, not Google’s border for {leftGoogle.name}.</span>
+            <Button
+              type="button"
+              variant="outline"
+              size="xs"
+              onClick={() => {
+                onGoogleAreaChange(leftGoogle);
+                setLeftGoogle(null);
+              }}
+            >
+              <Undo2 />
+              Follow Google’s border again
+            </Button>
+          </div>
+        )}
         {lookup?.status === 'looking' && (
           <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" />
             Finding the outline of {lookup.name}…
           </p>
         )}
-        {lookup?.status === 'outline' && lookup.estimated && (
+        {!googleArea && lookup?.status === 'outline' && lookup.estimated && (
           <div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-900">
             <Info className="mt-px size-3.5 shrink-0 text-amber-600" />
             <span>
@@ -149,7 +196,7 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
             </span>
           </div>
         )}
-        {lookup?.status === 'outline' && !lookup.estimated && (
+        {!googleArea && lookup?.status === 'outline' && !lookup.estimated && (
           <div className="flex items-start gap-2 rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-emerald-900">
             <CheckCircle2 className="mt-px size-3.5 shrink-0 text-emerald-600" />
             <span>
@@ -158,7 +205,7 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
             </span>
           </div>
         )}
-        {lookup?.status === 'circle' && (
+        {!googleArea && lookup?.status === 'circle' && (
           <div className="flex items-start gap-2 rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">
             <Info className="mt-px size-3.5 shrink-0" />
             <span>
@@ -168,110 +215,136 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
         )}
       </div>
 
-      {loadError && (
-        <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800">
-          The map couldn’t load, so the zone’s shape can’t be edited right now. Check the Google Maps API key.
-        </p>
-      )}
-
-      {isLoaded && (
+      {googleArea ? (
         <div className="overflow-hidden rounded-lg border">
-          <div className="relative">
-            <GoogleMap
-              center={mapCenter}
-              zoom={12}
-              mapContainerStyle={{ width: '100%', height: '380px' }}
-              onLoad={(map) => {
-                mapRef.current = map;
-                if (seed) fitTo(seed.points);
-              }}
-              options={{
-                streetViewControl: false,
-                mapTypeControl: true,
-                fullscreenControl: true,
-                clickableIcons: false,
-                gestureHandling: 'greedy',
-              }}
-            >
-              {seed && (
-                <Polygon
-                  key="zone"
-                  paths={seed.points}
-                  editable
-                  draggable
-                  options={STYLE}
-                  onLoad={setPolygon}
-                  onUnmount={() => setPolygon(null)}
-                  onDragStart={() => {
-                    dragging.current = true;
-                  }}
-                  onDragEnd={() => {
-                    dragging.current = false;
-                    commit();
-                  }}
-                  onRightClick={(e) => {
-                    // Polygon clicks are PolyMouseEvents; the wrapper types them as MapMouseEvent.
-                    const vertex = (e as google.maps.PolyMouseEvent).vertex;
-                    const path = polygon?.getPath();
-                    if (path && vertex != null && path.getLength() > 3) path.removeAt(vertex);
-                  }}
-                />
-              )}
-            </GoogleMap>
-            {!seed && (
-              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/60 text-sm text-muted-foreground backdrop-blur-[1px]">
-                Search for a place above, or enter coordinates below, to start the zone.
-              </div>
-            )}
-          </div>
-
+          <GoogleBorderMap key={googleArea.placeId} placeId={googleArea.placeId} name={googleArea.name} bounds={googleArea.bounds} />
           <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/40 px-3 py-2">
-            <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <MousePointerClick className="size-3.5 shrink-0" />
-              Drag a corner to reshape · drag a midpoint to add a corner · right-click a corner to remove it · drag inside to move
-            </p>
-            {current && current.length >= 3 && (
-              <span className="text-xs font-medium tabular-nums">
-                {formatArea(areaKm2(current))} · {current.length} corners
-              </span>
-            )}
-          </div>
-        </div>
-      )}
-
-      <CoordinateEntry
-        current={current}
-        onApply={(pts) => {
-          setLookup(null);
-          setMapCenter(centroid(pts));
-          replaceShape(pts);
-        }}
-      />
-
-      {seed && (
-        <div className="flex flex-wrap items-center gap-2">
-          {outline && lookup?.status !== 'outline' && (
+            <p className="text-xs text-muted-foreground">Google’s border for {googleArea.name}, straight from Google Maps.</p>
             <Button
               type="button"
               variant="outline"
               size="xs"
               onClick={() => {
-                setLookup({ status: 'outline', name: outline.name, areaKm2: areaKm2(outline.points), estimated: outline.estimated, neighbours: outline.neighbours });
-                replaceShape(outline.points);
+                setLeftGoogle(googleArea);
+                onGoogleAreaChange(null);
               }}
             >
               <Shapes />
-              Use the {outline.name} outline
+              Draw my own shape instead
             </Button>
-          )}
-          <span className="text-xs text-muted-foreground">Start over as a circle:</span>
-          {CIRCLE_SIZES.map((km) => (
-            <Button key={km} type="button" variant="outline" size="xs" onClick={() => resetToCircle(km)}>
-              <CircleIcon />
-              {km} km
-            </Button>
-          ))}
+          </div>
         </div>
+      ) : (
+        <>
+          {loadError && (
+            <p className="rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-800">
+              The map couldn’t load, so the zone’s shape can’t be edited right now. Check the Google Maps API key.
+            </p>
+          )}
+
+          {isLoaded && (
+            <div className="overflow-hidden rounded-lg border">
+              <div className="relative">
+                <GoogleMap
+                  center={mapCenter}
+                  zoom={12}
+                  mapContainerStyle={{ width: '100%', height: '380px' }}
+                  onLoad={(map) => {
+                    mapRef.current = map;
+                    if (seed) fitTo(seed.points);
+                  }}
+                  onUnmount={() => {
+                    mapRef.current = null;
+                  }}
+                  options={{
+                    streetViewControl: false,
+                    mapTypeControl: true,
+                    fullscreenControl: true,
+                    clickableIcons: false,
+                    gestureHandling: 'greedy',
+                  }}
+                >
+                  {seed && (
+                    <Polygon
+                      key="zone"
+                      paths={seed.points}
+                      editable
+                      draggable
+                      options={STYLE}
+                      onLoad={setPolygon}
+                      onUnmount={() => setPolygon(null)}
+                      onDragStart={() => {
+                        dragging.current = true;
+                      }}
+                      onDragEnd={() => {
+                        dragging.current = false;
+                        commit();
+                      }}
+                      onRightClick={(e) => {
+                        // Polygon clicks are PolyMouseEvents; the wrapper types them as MapMouseEvent.
+                        const vertex = (e as google.maps.PolyMouseEvent).vertex;
+                        const path = polygon?.getPath();
+                        if (path && vertex != null && path.getLength() > 3) path.removeAt(vertex);
+                      }}
+                    />
+                  )}
+                </GoogleMap>
+                {!seed && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/60 text-sm text-muted-foreground backdrop-blur-[1px]">
+                    Search for a place above, or enter coordinates below, to start the zone.
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-muted/40 px-3 py-2">
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <MousePointerClick className="size-3.5 shrink-0" />
+                  Drag a corner to reshape · drag a midpoint to add a corner · right-click a corner to remove it · drag inside to move
+                </p>
+                {current && current.length >= 3 && (
+                  <span className="text-xs font-medium tabular-nums">
+                    {formatArea(areaKm2(current))} · {current.length} corners
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          <CoordinateEntry
+            current={current}
+            onApply={(pts) => {
+              setLookup(null);
+              setMapCenter(centroid(pts));
+              replaceShape(pts);
+            }}
+          />
+
+          {seed && (
+            <div className="flex flex-wrap items-center gap-2">
+              {outline && lookup?.status !== 'outline' && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="xs"
+                  onClick={() => {
+                    setLookup({ status: 'outline', name: outline.name, areaKm2: areaKm2(outline.points), estimated: outline.estimated, neighbours: outline.neighbours });
+                    replaceShape(outline.points);
+                  }}
+                >
+                  <Shapes />
+                  Use the {outline.name} outline
+                </Button>
+              )}
+              <span className="text-xs text-muted-foreground">Start over as a circle:</span>
+              {CIRCLE_SIZES.map((km) => (
+                <Button key={km} type="button" variant="outline" size="xs" onClick={() => resetToCircle(km)}>
+                  <CircleIcon />
+                  {km} km
+                </Button>
+              ))}
+            </div>
+          )}
+        </>
       )}
     </div>
   );
