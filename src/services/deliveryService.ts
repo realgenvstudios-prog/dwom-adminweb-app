@@ -138,6 +138,8 @@ const deliveryService = {
     originalCorners?: number;
     areaKm2?: number;
     unavailable?: boolean;
+    estimated?: boolean;
+    neighbours?: string[];
   }> {
     const q = new URLSearchParams({ name, lat: String(lat), lng: String(lng) });
     return adminApiClient.get(`/delivery/geocode/boundary?${q}`);

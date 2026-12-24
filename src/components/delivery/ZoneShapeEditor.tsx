@@ -18,7 +18,7 @@ interface ZoneShapeEditorProps {
 
 type Lookup =
   | { status: 'looking'; name: string }
-  | { status: 'outline'; name: string; areaKm2: number }
+  | { status: 'outline'; name: string; areaKm2: number; estimated?: boolean; neighbours?: string[] }
   | { status: 'circle'; name: string; unavailable: boolean };
 
 const ACCRA = { lat: 5.6037, lng: -0.187 };
@@ -48,7 +48,7 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
   const dragging = useRef(false);
   const [lookup, setLookup] = useState<Lookup | null>(null);
   // The last real outline found, so the admin can go back to it after trying a circle.
-  const [outline, setOutline] = useState<{ name: string; points: LatLng[] } | null>(null);
+  const [outline, setOutline] = useState<{ name: string; points: LatLng[]; estimated?: boolean; neighbours?: string[] } | null>(null);
   const pickToken = useRef(0);
 
   const commit = useCallback(() => {
@@ -102,19 +102,19 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
     setMapCenter(center);
     setLookup({ status: 'looking', name: p.name });
     onPlaceNamed?.(p.name);
-    let found: { points: LatLng[]; areaKm2: number } | null = null;
+    let found: { points: LatLng[]; areaKm2: number; estimated?: boolean; neighbours?: string[] } | null = null;
     let unavailable = false;
     try {
       const b = await deliveryService.placeBoundary(p.name, p.lat, p.lng);
-      if (b.found && b.points && b.points.length >= 3) found = { points: b.points, areaKm2: b.areaKm2 ?? areaKm2(b.points) };
+      if (b.found && b.points && b.points.length >= 3) found = { points: b.points, areaKm2: b.areaKm2 ?? areaKm2(b.points), estimated: b.estimated, neighbours: b.neighbours };
       else unavailable = !!b.unavailable;
     } catch {
       unavailable = true;
     }
     if (token !== pickToken.current) return; // a newer search took over
     if (found) {
-      setOutline({ name: p.name, points: found.points });
-      setLookup({ status: 'outline', name: p.name, areaKm2: found.areaKm2 });
+      setOutline({ name: p.name, points: found.points, estimated: found.estimated, neighbours: found.neighbours });
+      setLookup({ status: 'outline', name: p.name, areaKm2: found.areaKm2, estimated: found.estimated, neighbours: found.neighbours });
       replaceShape(found.points);
     } else {
       setOutline(null);
@@ -139,7 +139,17 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
             Finding the outline of {lookup.name}…
           </p>
         )}
-        {lookup?.status === 'outline' && (
+        {lookup?.status === 'outline' && lookup.estimated && (
+          <div className="flex items-start gap-2 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-900">
+            <Info className="mt-px size-3.5 shrink-0 text-amber-600" />
+            <span>
+              Estimated outline of <span className="font-medium">{lookup.name}</span> ({formatArea(lookup.areaKm2)}). The map has no official border for it, so this covers the area closer to {lookup.name} than to
+              {lookup.neighbours?.length ? ` ${lookup.neighbours.slice(0, 4).join(', ')}` : ' its neighbours'}. Check the edges and drag corners to match where you deliver.
+              <span className="mt-0.5 block text-amber-900/60">Places © OpenStreetMap contributors</span>
+            </span>
+          </div>
+        )}
+        {lookup?.status === 'outline' && !lookup.estimated && (
           <div className="flex items-start gap-2 rounded-md bg-emerald-500/10 px-3 py-2 text-xs text-emerald-900">
             <CheckCircle2 className="mt-px size-3.5 shrink-0 text-emerald-600" />
             <span>
@@ -246,7 +256,7 @@ export default function ZoneShapeEditor({ initialShape, onChange, onPlaceNamed }
               variant="outline"
               size="xs"
               onClick={() => {
-                setLookup({ status: 'outline', name: outline.name, areaKm2: areaKm2(outline.points) });
+                setLookup({ status: 'outline', name: outline.name, areaKm2: areaKm2(outline.points), estimated: outline.estimated, neighbours: outline.neighbours });
                 replaceShape(outline.points);
               }}
             >
